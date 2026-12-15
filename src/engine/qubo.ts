@@ -560,6 +560,54 @@ export function generatePythonSnippet(problem: QuboProblem): string {
   return lines.join('\n');
 }
 
+/**
+ * Build modern Qiskit 1.x+ QuadraticProgram + QAOA snippet for the current QUBO.
+ */
+export function generateQiskitSnippet(problem: QuboProblem, reps = 1): string {
+  const linearEntries: string[] = [];
+  const quadEntries: string[] = [];
+
+  for (let i = 0; i < problem.n; i++) {
+    const val = roundClean(problem.Q[i][i]);
+    if (Math.abs(val) > 1e-7) {
+      linearEntries.push(`"x${i + 1}": ${val}`);
+    }
+    for (let j = i + 1; j < problem.n; j++) {
+      const qval = roundClean(problem.Q[i][j]);
+      if (Math.abs(qval) > 1e-7) {
+        quadEntries.push(`("x${i + 1}", "x${j + 1}"): ${qval}`);
+      }
+    }
+  }
+
+  const lines: string[] = [
+    '# Install: pip install qiskit qiskit-optimization',
+    'from qiskit.primitives import StatevectorSampler',
+    'from qiskit_optimization import QuadraticProgram',
+    'from qiskit_optimization.algorithms import MinimumEigenOptimizer',
+    'from qiskit_optimization.minimum_eigensolvers import QAOA',
+    'from qiskit_optimization.optimizers import COBYLA',
+    '',
+    'qp = QuadraticProgram()',
+    ...Array.from({ length: problem.n }, (_, i) => `qp.binary_var("x${i + 1}")`),
+    '',
+    'qp.minimize(',
+    `    constant=${roundClean(problem.offset)},`,
+    `    linear={${linearEntries.join(', ')}},`,
+    `    quadratic={${quadEntries.join(', ')}},`,
+    ')',
+    '',
+    '# Convert QUBO -> Ising Hamiltonian (Pauli-Z terms + offset)',
+    'ising_op, ising_offset = qp.to_ising()',
+    '',
+    `qaoa = QAOA(sampler=StatevectorSampler(), optimizer=COBYLA(), reps=${reps})`,
+    'result = MinimumEigenOptimizer(qaoa).solve(qp)',
+    'print("x =", result.x, "E =", result.fval)',
+  ];
+
+  return lines.join('\n');
+}
+
 function roundClean(v: number): number {
   return Math.round(v * 10000) / 10000;
 }

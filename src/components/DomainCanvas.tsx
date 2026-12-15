@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { QuboProblem, QuboSpectrum, quboToIsing } from '../engine/qubo';
+import { QuboProblem, QuboSpectrum, quboToIsing, formatQuboPolynomial } from '../engine/qubo';
 import { DomainKind, PartyEdge, GraphNodePos } from '../engine/presets';
 import { parseQuboFormula } from '../engine/parser';
 import { MathBlock } from './MathBlock';
@@ -86,6 +86,7 @@ export function DomainCanvas({
   formulaError,
 }: DomainCanvasProps) {
   const ising = quboToIsing(problem);
+  const simplifiedQuboStr = formatQuboPolynomial(problem).replace(/_/g, '');
   const [localFormula, setLocalFormula] = useState(formulaText);
   const [lastPropFormula, setLastPropFormula] = useState(formulaText);
   if (formulaText !== lastPropFormula) {
@@ -229,10 +230,14 @@ export function DomainCanvas({
               <span className="text-stone-400 mr-2">2. Penalty:  </span>
               + {penalty}·(x1 + x2 + x3 + x4 − {targetK})²
             </div>
-            <div className="text-stone-900">
+            <div className="text-stone-800">
               <span className="text-stone-400 mr-2">3. Expand:   </span>
               diagonal Qᵢᵢ = cᵢ + P(1−2k) = cᵢ {penalty * (1 - 2 * targetK) >= 0 ? '+' : '−'}{' '}
               {Math.abs(penalty * (1 - 2 * targetK))} · pairs Qᵢⱼ = +{2 * penalty}
+            </div>
+            <div className="text-stone-900 font-medium">
+              <span className="text-stone-400 mr-2 font-normal">4. Simplified:</span>
+              E(x) = {simplifiedQuboStr}
             </div>
           </div>
 
@@ -523,6 +528,57 @@ export function DomainCanvas({
           ? 'Click any spin to flip ↑ (+1) ↔ ↓ (−1). Dashed edges indicate frustrated (unsatisfied) couplings.'
           : 'Click any node to evaluate bitstrings on your custom-formulated QUBO.'}
       </div>
+
+      {/* Step-by-step expansion to simplified QUBO (or Ising) on pages before Formula Studio */}
+      {domain !== 'custom' && (
+        <div className="rounded-md border border-[#e4e2dc] bg-[#faf9f6] px-3.5 py-2.5 flex flex-col gap-1.5 text-[11px] font-mono text-stone-700 overflow-x-auto">
+          <div className="text-[10px] uppercase tracking-wider text-stone-400">
+            {domain === 'ising' ? 'QUBO → Ising Expansion' : 'Expansion → Simplified QUBO'}
+          </div>
+
+          {domain === 'maxcut' ? (
+            <>
+              <div>
+                <span className="text-stone-400 mr-2">1. Goal:      </span>
+                {edges.map((e, idx) => `${idx > 0 ? ' − ' : '−'}${e.cutWeight ?? 1}(x${e.u + 1}−x${e.v + 1})²`).join('')}
+              </div>
+              <div>
+                <span className="text-stone-400 mr-2">2. Identity:  </span>
+                −w(xᵢ−xⱼ)² = −w(xᵢ² + xⱼ² − 2xᵢxⱼ) = −wxᵢ − wxⱼ + 2wxᵢxⱼ
+              </div>
+              <div className="text-stone-900 font-medium">
+                <span className="text-stone-400 mr-2 font-normal">3. Simplified:</span>
+                E(x) = {simplifiedQuboStr}
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <span className="text-stone-400 mr-2">1. QUBO:      </span>
+                E(x) = {simplifiedQuboStr}
+              </div>
+              <div>
+                <span className="text-stone-400 mr-2">2. Substitute:</span>
+                xᵢ = (1 − sᵢ)/2,  xᵢxⱼ = (1 − sᵢ − sⱼ + sᵢsⱼ)/4
+              </div>
+              <div className="text-stone-900 font-medium">
+                <span className="text-stone-400 mr-2 font-normal">3. Simplified:</span>
+                H(s) = {ising.offset}
+                {ising.h
+                  .map((hi, i) => (Math.abs(hi) > 1e-6 ? ` ${hi < 0 ? '−' : '+'} ${Math.abs(hi)}s${i + 1}` : ''))
+                  .join('')}
+                {ising.J.flatMap((row, i) =>
+                  row.slice(i + 1).map((Jij, off) =>
+                    Math.abs(Jij) > 1e-6
+                      ? ` ${Jij < 0 ? '−' : '+'} ${Math.abs(Jij)}s${i + 1}s${i + 1 + off + 1}`
+                      : ''
+                  )
+                ).join('')}
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

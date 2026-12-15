@@ -8,6 +8,7 @@ import {
   simulateQAOA,
   computeQAOALandscape,
   generatePythonSnippet,
+  generateQiskitSnippet,
 } from '../engine/qubo';
 import { MathBlock } from './MathBlock';
 
@@ -218,7 +219,14 @@ export function SolverArena({
   const thermalScore = Math.exp(-3.4 * barrierHeight);
 
   const [copied, setCopied] = useState(false);
-  const pythonCode = useMemo(() => generatePythonSnippet(problem), [problem]);
+  const [codeFramework, setCodeFramework] = useState<'qiskit' | 'dimod'>('qiskit');
+  const pythonCode = useMemo(
+    () =>
+      codeFramework === 'qiskit'
+        ? generateQiskitSnippet(problem, qaoaDepth)
+        : generatePythonSnippet(problem),
+    [codeFramework, problem, qaoaDepth]
+  );
 
   const handleCopyPython = () => {
     navigator.clipboard?.writeText(pythonCode);
@@ -235,7 +243,7 @@ export function SolverArena({
             { id: 'qaoa', label: 'QAOA Simulator' },
             { id: 'annealing', label: 'Simulated Annealing' },
             { id: 'tunneling', label: 'Quantum Tunneling' },
-            { id: 'python', label: 'Python (dimod)' },
+            { id: 'python', label: 'Code (Qiskit / dimod)' },
           ] as const
         ).map((t) => (
           <button
@@ -605,11 +613,34 @@ export function SolverArena({
         </div>
       )}
 
-      {/* Python */}
+      {/* Python / Qiskit */}
       {tab === 'python' && (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs text-stone-500">
-            <span>D-Wave `dimod` snippet for this exact matrix</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+            <div className="inline-flex rounded border border-[#e4e2dc] bg-[#faf9f6] p-0.5 text-[11px] font-mono">
+              <button
+                type="button"
+                onClick={() => setCodeFramework('qiskit')}
+                className={`px-2.5 py-0.5 rounded-xs ${
+                  codeFramework === 'qiskit'
+                    ? 'bg-white text-stone-900 shadow-2xs font-medium'
+                    : 'text-stone-500 hover:text-stone-800'
+                }`}
+              >
+                Qiskit (QAOA)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCodeFramework('dimod')}
+                className={`px-2.5 py-0.5 rounded-xs ${
+                  codeFramework === 'dimod'
+                    ? 'bg-white text-stone-900 shadow-2xs font-medium'
+                    : 'text-stone-500 hover:text-stone-800'
+                }`}
+              >
+                dimod (Annealing)
+              </button>
+            </div>
             <button
               type="button"
               onClick={handleCopyPython}
