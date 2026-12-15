@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Plus, Trash2, AlertTriangle, CheckCircle2, ArrowUp, ArrowDown } from 'lucide-react';
 import { QuboProblem, QuboSpectrum, quboToIsing } from '../engine/qubo';
-import { DomainKind, PARTY_EDGES, GraphNodePos } from '../engine/presets';
+import { DomainKind, PartyEdge, GraphNodePos } from '../engine/presets';
+import { parseQuboFormula } from '../engine/parser';
 import { MathBlock } from './MathBlock';
 
 interface DomainCanvasProps {
@@ -14,14 +14,53 @@ interface DomainCanvasProps {
   onHoverPair: (pair: [number, number] | null) => void;
   viewAsIsing: boolean;
   onToggleViewAsIsing: () => void;
-  // Cardinality controls
+  // Max-Cut editable edges
+  partyEdges?: PartyEdge[];
+  onPartyEdgesChange?: (edges: PartyEdge[]) => void;
+  // Cardinality editable controls
+  serverCosts?: number[];
+  onServerCostsChange?: (costs: number[]) => void;
+  targetK?: number;
+  onTargetKChange?: (k: number) => void;
   penalty?: number;
   onPenaltyChange?: (p: number) => void;
-  targetK?: number;
-  baseLinearWeights?: number[];
-  // Custom sandbox controls
-  customPositions?: GraphNodePos[];
-  onCustomChange?: (nextProblem: QuboProblem, nextPositions: GraphNodePos[], nextBits: number[]) => void;
+  // Formula Studio controls
+  formulaText?: string;
+  onFormulaChange?: (text: string, parsedProblem?: QuboProblem) => void;
+  formulaError?: string | null;
+}
+
+const FORMULA_TEMPLATES = [
+  {
+    label: 'Server Cost (k=2)',
+    expr: '2*x1 + 3*x2 + 5*x3 + 4*x4 + 4*(x1 + x2 + x3 + x4 - 2)^2',
+  },
+  {
+    label: '3-Node Max-Cut',
+    expr: '-(x1 - x2)^2 - (x2 - x3)^2 - (x1 - x3)^2',
+  },
+  {
+    label: 'One-Hot (pick 1)',
+    expr: '5*(x1 + x2 + x3 - 1)^2 - x2',
+  },
+  {
+    label: 'At Most One',
+    expr: '-3*x1 - 2*x2 + 6*x1*x2',
+  },
+];
+
+function circularPositions(n: number): GraphNodePos[] {
+  const cx = 210;
+  const cy = 128;
+  const rx = n <= 3 ? 95 : 120;
+  const ry = n <= 3 ? 72 : 82;
+  return Array.from({ length: n }, (_, i) => {
+    const angle = -Math.PI / 2 + (i / n) * Math.PI * 2;
+    return {
+      x: cx + Math.cos(angle) * rx,
+      y: cy + Math.sin(angle) * ry,
+    };
+  });
 }
 
 export function DomainCanvas({
@@ -34,17 +73,26 @@ export function DomainCanvas({
   onHoverPair,
   viewAsIsing,
   onToggleViewAsIsing,
-  penalty = 3,
-  onPenaltyChange,
+  partyEdges = [],
+  onPartyEdgesChange,
+  serverCosts = [2, 3, 5, 4],
+  onServerCostsChange,
   targetK = 2,
-  baseLinearWeights = [-2, -3, -5, -4],
-  customPositions = [],
-  onCustomChange,
+  onTargetKChange,
+  penalty = 4,
+  onPenaltyChange,
+  formulaText = '',
+  onFormulaChange,
+  formulaError,
 }: DomainCanvasProps) {
-  const [selectedSource, setSelectedSource] = useState<number | null>(null);
   const ising = quboToIsing(problem);
+  const [localFormula, setLocalFormula] = useState(formulaText);
+  const [lastPropFormula, setLastPropFormula] = useState(formulaText);
+  if (formulaText !== lastPropFormula) {
+    setLastPropFormula(formulaText);
+    setLocalFormula(formulaText);
+  }
 
-  // Check if any infeasible state beats or ties the best feasible state
   const bestFeasibleEnergy =
     spectrum.feasibleGroundStates.length > 0
       ? spectrum.feasibleGroundStates[0].energy
@@ -56,151 +104,195 @@ export function DomainCanvas({
 
   if (domain === 'cardinality') {
     const selectedCount = bits.reduce((a, b) => a + b, 0);
-    const isValid = selectedCount === targetK;
+    const activeCost = serverCosts.reduce((s, c, i) => s + (bits[i] ? c : 0), 0);
+    const penaltyVal = penalty * Math.pow(selectedCount - targetK, 2);
 
     return (
       <div className="flex flex-col gap-4">
-        {/* Top bar: Constraint Meter + Penalty Slider */}
-        <div className="rounded-lg border border-stone-200 bg-stone-50/70 p-3.5 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-medium text-stone-700">
-              Active Servers:{' '}
-              <span
-                className={`font-mono font-bold px-1.5 py-0.5 rounded ${
-                  isValid ? 'bg-teal-100 text-teal-900' : 'bg-rose-100 text-rose-900'
-                }`}
-              >
-                {selectedCount} / {targetK}
-              </span>
-            </div>
-            <div className="text-xs text-stone-600">
-              Penalty term: <MathBlock tex={`P(\\sum x_i - ${targetK})^2`} /> ={' '}
-              <span className="font-mono font-semibold text-stone-900">
-                {penalty * Math.pow(selectedCount - targetK, 2)}
-              </span>
-            </div>
-          </div>
-
-          {onPenaltyChange && (
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between text-xs">
-                <label htmlFor="penalty-slider" className="font-medium text-stone-700">
-                  Penalty Weight <MathBlock tex="P" /> ={' '}
-                  <span className="font-mono font-bold text-teal-800">{penalty.toFixed(1)}</span>
-                </label>
-                <span className="text-[11px] text-stone-500">Try dragging P down to 1.0!</span>
-              </div>
-              <input
-                id="penalty-slider"
-                type="range"
-                min={0}
-                max={8}
-                step={0.5}
-                value={penalty}
-                onChange={(e) => onPenaltyChange(parseFloat(e.target.value))}
-                className="w-full cursor-pointer"
-              />
-            </div>
-          )}
-
-          {/* Diagnostic alert */}
-          {constraintBroken ? (
-            <div className="flex items-start gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <div>
-                <strong>Constraint Cheat Detected!</strong> Because <MathBlock tex="P" /> is too small (
-                <span className="font-mono">{penalty}</span>), an illegal state (e.g.{' '}
-                <span className="font-mono">{illegalGround?.bitstring}</span> with{' '}
-                {illegalGround?.hammingWeight} servers) has lower energy (
-                <span className="font-mono">{spectrum.minEnergy}</span>) than the best legal 2-server solution (
-                <span className="font-mono">{bestFeasibleEnergy}</span>). Raise <MathBlock tex="P > 3" />!
-              </div>
-            </div>
-          ) : constraintTied ? (
-            <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-              <div>
-                <strong>Tie with Illegal State!</strong> At <MathBlock tex={`P = ${penalty}`} />, the illegal state{' '}
-                <span className="font-mono">{illegalGround?.bitstring}</span> ({illegalGround?.hammingWeight} servers) ties the legal optimum at energy{' '}
-                <span className="font-mono">{spectrum.minEnergy}</span>. Raise <MathBlock tex="P > 3" /> to break the tie!
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-start gap-2 rounded-md border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs text-teal-900">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-teal-700" />
-              <div>
-                <strong>Penalty Calibrated:</strong> Every ground state (
-                <span className="font-mono">{spectrum.groundStates[0]?.bitstring}</span>, energy{' '}
-                <span className="font-mono">{spectrum.minEnergy}</span>) strictly satisfies{' '}
-                <MathBlock tex={`\\sum x_i = ${targetK}`} />.
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Interactive Server Cards */}
+        {/* Editable Server Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {problem.labels.map((lbl, idx) => {
+          {serverCosts.map((cost, idx) => {
             const on = bits[idx] === 1;
             const isHovered =
               hoveredPair && (hoveredPair[0] === idx || hoveredPair[1] === idx);
-            const shortName = lbl.split(' (')[0];
-            const reward = baseLinearWeights[idx] ?? problem.Q[idx][idx];
 
             return (
-              <button
-                key={lbl}
-                type="button"
-                onClick={() => onToggleBit(idx)}
+              <div
+                key={idx}
                 onMouseEnter={() => onHoverPair([idx, idx])}
                 onMouseLeave={() => onHoverPair(null)}
-                className={`p-3 rounded-lg border text-left transition-all flex flex-col gap-1.5 ${
+                className={`rounded-md border p-3 transition-colors flex flex-col gap-2 ${
                   on
-                    ? 'border-teal-700 bg-teal-50/90 shadow-sm'
-                    : 'border-stone-200 bg-white hover:border-stone-300'
-                } ${isHovered ? 'ring-2 ring-stone-900' : ''}`}
+                    ? 'border-[#0d6e6e] bg-[#f2f8f8]'
+                    : 'border-[#e4e2dc] bg-white'
+                } ${isHovered ? 'ring-1 ring-stone-900' : ''}`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-stone-800">{shortName}</span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
-                      on ? 'bg-teal-700 text-white' : 'bg-stone-200 text-stone-600'
+                  <span className="text-xs font-medium text-stone-800">
+                    Server {idx + 1}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleBit(idx)}
+                    className={`px-2 py-0.5 rounded-sm font-mono text-[11px] font-semibold transition-colors ${
+                      on
+                        ? 'bg-[#0d6e6e] text-white'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
                     }`}
                   >
                     x{idx + 1}={bits[idx]}
+                  </button>
+                </div>
+
+                <label className="flex items-center justify-between text-[11px] text-stone-500">
+                  <span>Cost/hr</span>
+                  <span className="inline-flex items-center gap-0.5 font-mono text-stone-900">
+                    $
+                    <input
+                      type="number"
+                      min={0}
+                      max={20}
+                      step={1}
+                      value={cost}
+                      onChange={(e) => {
+                        const next = [...serverCosts];
+                        next[idx] = Math.max(0, Number(e.target.value) || 0);
+                        onServerCostsChange?.(next);
+                      }}
+                      className="w-10 text-right border-b border-stone-300 bg-transparent focus:border-stone-900 focus:outline-none tabular-nums"
+                    />
                   </span>
-                </div>
-                <div className="text-[11px] text-stone-500">
-                  Value: <span className="font-mono text-stone-800">{reward}</span>
-                </div>
-                <div className="text-[10px] text-stone-400 mt-auto">
-                  Click to {on ? 'shut down' : 'activate'}
-                </div>
-              </button>
+                </label>
+              </div>
             );
           })}
+        </div>
+
+        {/* Rule Controls: Target k & Penalty P */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center rounded-md border border-[#e4e2dc] bg-[#faf9f6] px-3.5 py-3">
+          <div className="sm:col-span-5 flex items-center justify-between sm:justify-start gap-3">
+            <span className="text-xs text-stone-600">Required servers k</span>
+            <div className="inline-flex rounded border border-[#e4e2dc] bg-white p-0.5 font-mono text-xs">
+              {[1, 2, 3].map((kVal) => (
+                <button
+                  key={kVal}
+                  type="button"
+                  onClick={() => onTargetKChange?.(kVal)}
+                  className={`px-2.5 py-0.5 rounded-xs ${
+                    targetK === kVal
+                      ? 'bg-stone-900 text-white'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {kVal}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sm:col-span-7 flex flex-col gap-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-stone-600">
+                Penalty weight <MathBlock tex="P" />
+              </span>
+              <span className="font-mono tabular-nums font-semibold text-stone-900">
+                {penalty.toFixed(1)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={10}
+              step={0.5}
+              value={penalty}
+              onChange={(e) => onPenaltyChange?.(parseFloat(e.target.value))}
+              className="w-full cursor-pointer"
+            />
+          </div>
+        </div>
+
+        {/* Step-by-Step Formulation Breakdown */}
+        <div className="rounded-md border border-[#e4e2dc] bg-white px-3.5 py-3 flex flex-col gap-2 text-xs">
+          <div className="flex items-center justify-between text-[11px] font-mono text-stone-400 uppercase tracking-wider">
+            <span>How this builds Q</span>
+            <span className="tabular-nums text-stone-600 normal-case">
+              cost ${activeCost} + penalty {penaltyVal} = E {activeCost + penaltyVal}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-1.5 font-mono text-[11px] text-stone-700 overflow-x-auto">
+            <div>
+              <span className="text-stone-400 mr-2">1. Objective:</span>
+              {serverCosts.map((c, i) => `${i > 0 ? '+ ' : ''}${c}x${i + 1}`).join(' ')}
+            </div>
+            <div>
+              <span className="text-stone-400 mr-2">2. Penalty:  </span>
+              + {penalty}·(x1 + x2 + x3 + x4 − {targetK})²
+            </div>
+            <div className="text-stone-900">
+              <span className="text-stone-400 mr-2">3. Expand:   </span>
+              diagonal Qᵢᵢ = cᵢ + P(1−2k) = cᵢ {penalty * (1 - 2 * targetK) >= 0 ? '+' : '−'}{' '}
+              {Math.abs(penalty * (1 - 2 * targetK))} · pairs Qᵢⱼ = +{2 * penalty}
+            </div>
+          </div>
+
+          {/* Minimal 1-line status */}
+          <div className="flex items-center gap-2 pt-1.5 border-t border-stone-100 text-[11px]">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                constraintBroken
+                  ? 'bg-[#b91c1c]'
+                  : constraintTied
+                  ? 'bg-amber-600'
+                  : 'bg-[#0d6e6e]'
+              }`}
+            />
+            {constraintBroken ? (
+              <span className="text-[#7f1d1d]">
+                P={penalty} is too small: illegal state{' '}
+                <span className="font-mono">{illegalGround?.bitstring}</span> (
+                {illegalGround?.hammingWeight} server
+                {illegalGround?.hammingWeight === 1 ? '' : 's'}, E={spectrum.minEnergy}) beats legal
+                minimum (E={bestFeasibleEnergy}).
+              </span>
+            ) : constraintTied ? (
+              <span className="text-amber-900">
+                Tie at P={penalty}: illegal state{' '}
+                <span className="font-mono">{illegalGround?.bitstring}</span> ties legal
+                minimum (E={spectrum.minEnergy}). Raise P slightly.
+              </span>
+            ) : (
+              <span className="text-stone-600">
+                Valid: cheapest legal {targetK}-server subset{' '}
+                <span className="font-mono text-stone-900">
+                  {spectrum.groundStates[0]?.bitstring}
+                </span>{' '}
+                uniquely achieves E={spectrum.minEnergy}.
+              </span>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
-  // Graph-based views: maxcut, ising, custom
+  // Formula Studio + Graph views (maxcut, ising, custom)
   const positions: GraphNodePos[] =
     domain === 'custom'
-      ? customPositions
+      ? circularPositions(problem.n)
       : domain === 'maxcut'
       ? [
           { x: 135, y: 65 },
           { x: 295, y: 65 },
-          { x: 85, y: 195 },
-          { x: 225, y: 165 },
-          { x: 335, y: 215 },
+          { x: 85, y: 185 },
+          { x: 225, y: 158 },
+          { x: 335, y: 208 },
         ]
       : [
           { x: 145, y: 65 },
-          { x: 85, y: 195 },
-          { x: 210, y: 195 },
-          { x: 325, y: 130 },
+          { x: 85, y: 185 },
+          { x: 210, y: 185 },
+          { x: 325, y: 126 },
         ];
 
   const edges: Array<{ u: number; v: number; qVal: number; jVal: number; cutWeight?: number }> = [];
@@ -211,139 +303,92 @@ export function DomainCanvas({
       if (Math.abs(qVal) > 1e-6) {
         const partyEdge =
           domain === 'maxcut'
-            ? PARTY_EDGES.find((e) => (e.u === i && e.v === j) || (e.u === j && e.v === i))
+            ? partyEdges.find((e) => (e.u === i && e.v === j) || (e.u === j && e.v === i))
             : undefined;
         edges.push({ u: i, v: j, qVal, jVal, cutWeight: partyEdge?.weight });
       }
     }
   }
 
-  const handleNodeClick = (idx: number) => {
-    if (domain === 'custom' && selectedSource !== null) {
-      if (selectedSource === idx) {
-        setSelectedSource(null);
-        return;
-      }
-      // Toggle or cycle quadratic edge weight between selectedSource and idx
-      const a = Math.min(selectedSource, idx);
-      const b = Math.max(selectedSource, idx);
-      const nextQ = problem.Q.map((row) => [...row]);
-      const curr = nextQ[a][b];
-      // Cycle: 0 -> +4 -> -4 -> +2 -> 0
-      const nextVal = curr === 0 ? 4 : curr === 4 ? -4 : curr === -4 ? 2 : 0;
-      nextQ[a][b] = nextVal;
-      onCustomChange?.({ ...problem, Q: nextQ }, customPositions, bits);
-      setSelectedSource(null);
-      return;
-    }
-    onToggleBit(idx);
-  };
-
-  const addCustomNode = () => {
-    if (domain !== 'custom' || problem.n >= 6 || !onCustomChange) return;
-    const n = problem.n + 1;
-    const nextQ = Array.from({ length: n }, (_, r) =>
-      Array.from({ length: n }, (__, c) => (r < problem.n && c < problem.n ? problem.Q[r][c] : 0))
-    );
-    nextQ[n - 1][n - 1] = -1;
-    const angle = ((n - 1) / 6) * Math.PI * 2;
-    const nextPos = [
-      ...customPositions,
-      { x: 210 + Math.cos(angle) * 95, y: 135 + Math.sin(angle) * 75 },
-    ];
-    onCustomChange(
-      {
-        ...problem,
-        n,
-        labels: [...problem.labels, `Var ${n}`],
-        Q: nextQ,
-      },
-      nextPos,
-      [...bits, 0]
-    );
-  };
-
-  const removeCustomNode = () => {
-    if (domain !== 'custom' || problem.n <= 2 || !onCustomChange) return;
-    const n = problem.n - 1;
-    const nextQ = problem.Q.slice(0, n).map((row) => row.slice(0, n));
-    onCustomChange(
-      {
-        ...problem,
-        n,
-        labels: problem.labels.slice(0, n),
-        Q: nextQ,
-      },
-      customPositions.slice(0, n),
-      bits.slice(0, n)
-    );
-    setSelectedSource(null);
-  };
-
-  const cutCount =
+  const cutScore =
     domain === 'maxcut'
-      ? edges.filter((e) => bits[e.u] !== bits[e.v]).length
+      ? edges.reduce((acc, e) => acc + (bits[e.u] !== bits[e.v] ? e.cutWeight ?? 1 : 0), 0)
+      : 0;
+  const maxPossibleCut =
+    domain === 'maxcut'
+      ? edges.reduce((acc, e) => acc + (e.cutWeight ?? 1), 0)
       : 0;
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Top toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleViewAsIsing}
-            className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
-              viewAsIsing
-                ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
-                : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
-            }`}
-          >
-            {viewAsIsing ? 'Showing: Ising Spins (↑ / ↓)' : 'Showing: Binary Bits (0 / 1)'}
-          </button>
-          {domain === 'maxcut' && (
-            <span className="text-stone-600">
-              Rivalries separated:{' '}
-              <strong className="font-mono text-teal-800">
-                {cutCount}/{edges.length}
-              </strong>
-            </span>
-          )}
-        </div>
-
-        {domain === 'custom' && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={addCustomNode}
-              disabled={problem.n >= 6}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-            >
-              <Plus className="w-3.5 h-3.5" /> Node
-            </button>
-            <button
-              type="button"
-              onClick={removeCustomNode}
-              disabled={problem.n <= 2}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Pop
-            </button>
+      {/* Formula Studio typed input */}
+      {domain === 'custom' && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {FORMULA_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.label}
+                type="button"
+                onClick={() => {
+                  setLocalFormula(tpl.expr);
+                  const res = parseQuboFormula(tpl.expr);
+                  onFormulaChange?.(tpl.expr, res.problem);
+                }}
+                className="px-2 py-0.5 rounded border border-[#e4e2dc] bg-[#faf9f6] text-[11px] text-stone-700 hover:border-stone-400"
+              >
+                {tpl.label}
+              </button>
+            ))}
           </div>
+
+          <div className="flex flex-col gap-1">
+            <input
+              type="text"
+              value={localFormula}
+              onChange={(e) => {
+                const txt = e.target.value;
+                setLocalFormula(txt);
+                const res = parseQuboFormula(txt);
+                onFormulaChange?.(txt, res.problem);
+              }}
+              placeholder="e.g. 2*x1 + 3*x2 + 4*(x1 + x2 - 1)^2"
+              spellCheck={false}
+              className="w-full rounded-md border border-stone-300 bg-white px-3 py-2 font-mono text-xs text-stone-900 focus:border-stone-900 focus:outline-none"
+            />
+            {formulaError ? (
+              <span className="text-[11px] text-[#b91c1c] font-mono">{formulaError}</span>
+            ) : (
+              <span className="text-[11px] text-stone-500">
+                Supports <span className="font-mono">x1..x8</span>,{' '}
+                <span className="font-mono">+ − *</span>, and squaring{' '}
+                <span className="font-mono">(...)^2</span> (auto-collapses{' '}
+                <MathBlock tex="x_i^2 = x_i" />).
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Minimal toolbar */}
+      <div className="flex items-center justify-between text-[11px] text-stone-500">
+        <button
+          type="button"
+          onClick={onToggleViewAsIsing}
+          className="font-mono underline decoration-stone-300 underline-offset-4 hover:text-stone-900"
+        >
+          {viewAsIsing ? 'View: Ising spins (±1)' : 'View: binary bits (0/1)'}
+        </button>
+
+        {domain === 'maxcut' && (
+          <span className="font-mono tabular-nums text-stone-700">
+            cut weight {cutScore} / {maxPossibleCut}
+          </span>
         )}
       </div>
 
-      {/* Interactive SVG Graph */}
-      <div className="relative rounded-lg border border-stone-200 bg-white overflow-hidden">
-        <svg viewBox="0 0 420 270" className="w-full h-64 select-none">
-          {/* Subtle editorial grid dots */}
-          <defs>
-            <pattern id="dotgrid" width="20" height="20" patternUnits="userSpaceOnUse">
-              <circle cx="2" cy="2" r="0.8" fill="#e7e5e4" />
-            </pattern>
-          </defs>
-          <rect width="420" height="270" fill="url(#dotgrid)" />
-
+      {/* Architectural Graph SVG */}
+      <div className="rounded-md border border-[#e4e2dc] bg-white overflow-hidden">
+        <svg viewBox="0 0 420 252" className="w-full h-60 select-none">
           {/* Edges */}
           {edges.map(({ u, v, qVal, jVal, cutWeight }) => {
             const p1 = positions[u];
@@ -355,17 +400,16 @@ export function DomainCanvas({
               hoveredPair &&
               ((hoveredPair[0] === u && hoveredPair[1] === v) ||
                 (hoveredPair[0] === v && hoveredPair[1] === u));
+            const dimmed = hoveredPair !== null && !isHighlighted;
 
-            // Color semantics
             let stroke = '#a8a29e';
             if (domain === 'maxcut') {
-              stroke = isCut ? '#0f766e' : '#e11d48';
+              stroke = isCut ? '#0d6e6e' : '#b91c1c';
             } else if (viewAsIsing) {
-              // J > 0 antiferromagnetic (prefers opposite); J < 0 ferromagnetic (prefers same)
               const satisfied = jVal > 0 ? isCut : !isCut;
-              stroke = satisfied ? '#0f766e' : '#e11d48';
+              stroke = satisfied ? '#0d6e6e' : '#b91c1c';
             } else {
-              stroke = qVal > 0 ? '#d97706' : '#0f766e';
+              stroke = qVal > 0 ? '#b91c1c' : '#0d6e6e';
             }
 
             const mx = (p1.x + p2.x) / 2;
@@ -373,10 +417,21 @@ export function DomainCanvas({
 
             return (
               <g
-                key={`edge-${u}-${v}`}
+                key={`e-${u}-${v}`}
                 onMouseEnter={() => onHoverPair([u, v])}
                 onMouseLeave={() => onHoverPair(null)}
-                className="cursor-pointer"
+                onClick={() => {
+                  if (domain === 'maxcut' && onPartyEdgesChange) {
+                    const next = partyEdges.map((edge) =>
+                      (edge.u === u && edge.v === v) || (edge.u === v && edge.v === u)
+                        ? { ...edge, weight: (edge.weight % 3) + 1 }
+                        : edge
+                    );
+                    onPartyEdgesChange(next);
+                  }
+                }}
+                opacity={dimmed ? 0.25 : 1}
+                className={domain === 'maxcut' ? 'cursor-pointer' : ''}
               >
                 <line
                   x1={p1.x}
@@ -384,33 +439,27 @@ export function DomainCanvas({
                   x2={p2.x}
                   y2={p2.y}
                   stroke={stroke}
-                  strokeWidth={isHighlighted ? 5 : 2.8}
-                  strokeDasharray={domain === 'maxcut' && !isCut ? '5,4' : undefined}
-                  opacity={isHighlighted ? 1 : 0.85}
+                  strokeWidth={isHighlighted ? 3 : 1.75}
+                  strokeDasharray={
+                    (domain === 'maxcut' || viewAsIsing) &&
+                    ((domain === 'maxcut' && !isCut) ||
+                      (viewAsIsing && !(jVal > 0 ? isCut : !isCut)))
+                      ? '4,3'
+                      : undefined
+                  }
                 />
-                <rect
-                  x={mx - 20}
-                  y={my - 10}
-                  width={40}
-                  height={20}
-                  rx={5}
-                  fill="#ffffff"
-                  stroke={stroke}
-                  strokeWidth={1}
-                />
+                <circle cx={mx} cy={my} r={10} fill="#ffffff" stroke={stroke} strokeWidth={1} />
                 <text
                   x={mx}
-                  y={my + 4}
+                  y={my + 3.5}
                   textAnchor="middle"
-                  className="text-[10px] font-mono font-semibold fill-stone-800"
+                  className="text-[9.5px] font-mono font-medium fill-stone-800"
                 >
                   {viewAsIsing
-                    ? `J=${jVal > 0 ? '+' : ''}${jVal}`
-                    : domain === 'maxcut' && cutWeight
-                    ? isCut
-                      ? `-${cutWeight}`
-                      : 'conflict'
-                    : `Q=${qVal > 0 ? '+' : ''}${qVal}`}
+                    ? `${jVal > 0 ? '+' : ''}${Math.round(jVal * 10) / 10}`
+                    : domain === 'maxcut' && cutWeight !== undefined
+                    ? `w${cutWeight}`
+                    : `${qVal > 0 ? '+' : ''}${Math.round(qVal * 10) / 10}`}
                 </text>
               </g>
             );
@@ -424,45 +473,42 @@ export function DomainCanvas({
             const spin = bit === 0 ? 1 : -1;
             const isHighlighted =
               hoveredPair && (hoveredPair[0] === idx || hoveredPair[1] === idx);
-            const isSource = selectedSource === idx;
 
             return (
               <g
-                key={`node-${idx}`}
+                key={`n-${idx}`}
                 transform={`translate(${pos.x}, ${pos.y})`}
-                onClick={() => handleNodeClick(idx)}
+                onClick={() => onToggleBit(idx)}
                 onMouseEnter={() => onHoverPair([idx, idx])}
                 onMouseLeave={() => onHoverPair(null)}
                 className="cursor-pointer"
               >
-                {(isHighlighted || isSource) && (
-                  <circle
-                    r={30}
-                    fill="none"
-                    stroke={isSource ? '#4f46e5' : '#1c1917'}
-                    strokeWidth={2.5}
-                    strokeDasharray={isSource ? '4,3' : undefined}
-                  />
+                {isHighlighted && (
+                  <circle r={27} fill="none" stroke="#141413" strokeWidth={1.25} />
                 )}
                 <circle
-                  r={24}
-                  fill={bit === 1 ? '#fef3c7' : '#f0fdfa'}
-                  stroke={bit === 1 ? '#b45309' : '#0f766e'}
-                  strokeWidth={2.2}
+                  r={22}
+                  fill={bit === 1 ? '#141413' : '#ffffff'}
+                  stroke={bit === 1 ? '#141413' : '#78716c'}
+                  strokeWidth={1.5}
                 />
                 <text
-                  y={-3}
+                  y={-2}
                   textAnchor="middle"
-                  className="text-[11px] font-semibold fill-stone-900"
+                  className={`text-[10.5px] font-medium ${
+                    bit === 1 ? 'fill-white' : 'fill-stone-900'
+                  }`}
                 >
                   {lbl}
                 </text>
                 <text
-                  y={12}
+                  y={11}
                   textAnchor="middle"
-                  className="text-[11px] font-mono font-bold fill-stone-700"
+                  className={`text-[10px] font-mono ${
+                    bit === 1 ? 'fill-stone-300' : 'fill-stone-500'
+                  }`}
                 >
-                  {viewAsIsing ? (spin > 0 ? 's=+1 ↑' : 's=-1 ↓') : `x=${bit}`}
+                  {viewAsIsing ? (spin > 0 ? '↑ +1' : '↓ −1') : `x=${bit}`}
                 </text>
               </g>
             );
@@ -470,83 +516,13 @@ export function DomainCanvas({
         </svg>
       </div>
 
-      {/* Bottom caption / custom sandbox controls */}
-      {domain === 'custom' ? (
-        <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 flex flex-col gap-2 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-stone-700">
-            <span>
-              <strong>Builder Mode:</strong> Click a node to flip its bit, or pick two nodes to link:
-            </span>
-            <div className="flex items-center gap-1 flex-wrap">
-              {problem.labels.map((lbl, idx) => (
-                <button
-                  key={`link-${idx}`}
-                  type="button"
-                  onClick={() => setSelectedSource(selectedSource === idx ? null : idx)}
-                  className={`px-2 py-0.5 rounded border text-[11px] font-mono ${
-                    selectedSource === idx
-                      ? 'bg-indigo-600 text-white border-indigo-700'
-                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
-                  }`}
-                >
-                  {selectedSource === null
-                    ? `Link ${lbl}`
-                    : selectedSource === idx
-                    ? `Cancel`
-                    : `↔ ${lbl}`}
-                </button>
-              ))}
-            </div>
-          </div>
-          {selectedSource !== null && (
-            <div className="text-[11px] text-indigo-700">
-              Now click any second node on the graph to cycle its quadratic coupling with{' '}
-              <strong>{problem.labels[selectedSource]}</strong> (0 → +4 → -4 → +2 → 0).
-            </div>
-          )}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-            {problem.labels.map((lbl, idx) => (
-              <label key={`bias-${idx}`} className="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-stone-200">
-                <span className="font-mono text-[11px] text-stone-600">{lbl} bias</span>
-                <input
-                  type="number"
-                  step={1}
-                  min={-9}
-                  max={9}
-                  value={problem.Q[idx][idx]}
-                  onChange={(e) => {
-                    const val = Number(e.target.value) || 0;
-                    const nextQ = problem.Q.map((row) => [...row]);
-                    nextQ[idx][idx] = val;
-                    onCustomChange?.({ ...problem, Q: nextQ }, customPositions, bits);
-                  }}
-                  className="w-12 text-right font-mono text-xs border border-stone-200 rounded px-1 py-0.5"
-                />
-              </label>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
-          <span>
-            Click any node to flip between{' '}
-            {viewAsIsing ? (
-              <span className="inline-flex items-center gap-1 font-mono text-stone-700">
-                <ArrowUp className="w-3 h-3 inline" /> s=+1 and <ArrowDown className="w-3 h-3 inline" /> s=-1
-              </span>
-            ) : (
-              <span className="font-mono text-stone-700">x=0 and x=1</span>
-            )}
-            .
-          </span>
-          {domain === 'maxcut' && (
-            <span>Green solid edges = cut (happy rivals); Red dashed = same table (conflict).</span>
-          )}
-          {domain === 'ising' && (
-            <span>Notice: in a frustrated triangle with +J bonds, at least one bond stays red!</span>
-          )}
-        </div>
-      )}
+      <div className="text-[11px] text-stone-500">
+        {domain === 'maxcut'
+          ? 'Click any guest to switch tables (white = 0, dark = 1). Click an edge weight w to cycle rivalry strength.'
+          : domain === 'ising'
+          ? 'Click any spin to flip ↑ (+1) ↔ ↓ (−1). Dashed edges indicate frustrated (unsatisfied) couplings.'
+          : 'Click any node to evaluate bitstrings on your custom-formulated QUBO.'}
+      </div>
     </div>
   );
 }

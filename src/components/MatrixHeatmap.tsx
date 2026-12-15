@@ -1,5 +1,5 @@
+import { useState } from 'react';
 import { QuboProblem, quboToIsing } from '../engine/qubo';
-import { MathBlock } from './MathBlock';
 
 interface MatrixHeatmapProps {
   problem: QuboProblem;
@@ -7,28 +7,39 @@ interface MatrixHeatmapProps {
   mode: 'qubo' | 'ising';
   hoveredPair: [number, number] | null;
   onHoverPair: (pair: [number, number] | null) => void;
-  onCellClick?: (i: number, j: number) => void;
+  editable?: boolean;
+  onEditCell?: (i: number, j: number, value: number) => void;
 }
 
-function formatVal(v: number): string {
-  const clean = Math.round(v * 100) / 100;
-  return clean > 0 ? `+${clean}` : `${clean}`;
+function fmt(v: number): string {
+  const c = Math.round(v * 100) / 100;
+  if (Math.abs(c) < 1e-6) return '0';
+  return c > 0 ? `+${c}` : `${c}`;
 }
 
-function getCellStyle(val: number, maxAbs: number): string {
+function cellBgAndText(val: number, maxAbs: number): { backgroundColor: string; color: string } {
   if (Math.abs(val) < 1e-6) {
-    return 'bg-stone-50 text-stone-400 border-stone-200/80';
+    return { backgroundColor: '#faf9f6', color: '#a8a29e' };
   }
-  const intensity = Math.min(1, Math.abs(val) / Math.max(1, maxAbs));
+  const t = Math.min(1, Math.abs(val) / Math.max(1, maxAbs));
   if (val < 0) {
-    if (intensity > 0.65) return 'bg-teal-700 text-white border-teal-800';
-    if (intensity > 0.3) return 'bg-teal-100 text-teal-950 border-teal-300';
-    return 'bg-teal-50 text-teal-900 border-teal-200';
-  } else {
-    if (intensity > 0.65) return 'bg-amber-600 text-white border-amber-700';
-    if (intensity > 0.3) return 'bg-amber-100 text-amber-950 border-amber-300';
-    return 'bg-amber-50 text-amber-900 border-amber-200';
+    // Interpolate paper white -> Prussian teal (#0d6e6e)
+    const r = Math.round(244 - t * (244 - 13));
+    const g = Math.round(249 - t * (249 - 110));
+    const b = Math.round(248 - t * (248 - 110));
+    return {
+      backgroundColor: `rgb(${r},${g},${b})`,
+      color: t > 0.55 ? '#ffffff' : '#0f3f3f',
+    };
   }
+  // Interpolate paper white -> terracotta/vermilion (#b91c1c)
+  const r = Math.round(253 - t * (253 - 185));
+  const g = Math.round(244 - t * (244 - 28));
+  const b = Math.round(242 - t * (242 - 28));
+  return {
+    backgroundColor: `rgb(${r},${g},${b})`,
+    color: t > 0.55 ? '#ffffff' : '#7f1d1d',
+  };
 }
 
 export function MatrixHeatmap({
@@ -37,13 +48,15 @@ export function MatrixHeatmap({
   mode,
   hoveredPair,
   onHoverPair,
-  onCellClick,
+  editable = false,
+  onEditCell,
 }: MatrixHeatmapProps) {
   const { n, Q, labels } = problem;
   const ising = quboToIsing(problem);
   const spins = bits.map((b) => (b === 0 ? 1 : -1));
+  const [editingCell, setEditingCell] = useState<[number, number] | null>(null);
+  const [draftValue, setDraftValue] = useState('');
 
-  // Find max magnitude for color scaling
   let maxAbs = 1;
   if (mode === 'qubo') {
     for (let i = 0; i < n; i++) {
@@ -60,82 +73,71 @@ export function MatrixHeatmap({
     }
   }
 
-  const hoveredInfo = (() => {
+  const hoveredReadout = (() => {
     if (!hoveredPair) return null;
     const [i, j] = hoveredPair;
     if (mode === 'qubo') {
       const val = Q[i][j];
-      const active = i === j ? bits[i] === 1 : bits[i] === 1 && bits[j] === 1;
       if (i === j) {
-        return `Linear bias on ${labels[i]}: ${formatVal(val)} · x_${i + 1} = ${bits[i]} → contributes ${active ? formatVal(val) : '0'}`;
+        const contrib = bits[i] ? val : 0;
+        return `Q[${i + 1},${i + 1}] = ${fmt(val)}  ·  x${i + 1}=${bits[i]}  →  ${fmt(contrib)}`;
       }
-      return `Coupling (${labels[i]}, ${labels[j]}): ${formatVal(val)} · x_${i + 1}x_${j + 1} = ${bits[i] * bits[j]} → contributes ${active ? formatVal(val) : '0'}`;
-    } else {
-      if (i === j) {
-        const val = ising.h[i];
-        return `Local field h_${i + 1} on ${labels[i]}: ${formatVal(val)} · s_${i + 1} = ${spins[i] > 0 ? '+1' : '-1'} → contributes ${formatVal(val * spins[i])}`;
-      }
-      const val = ising.J[i][j];
-      return `Spin coupling J_{${i + 1},${j + 1}}: ${formatVal(val)} · s_${i + 1}s_${j + 1} = ${spins[i] * spins[j] > 0 ? '+1' : '-1'} → contributes ${formatVal(val * spins[i] * spins[j])}`;
+      const contrib = bits[i] && bits[j] ? val : 0;
+      return `Q[${i + 1},${j + 1}] = ${fmt(val)}  ·  x${i + 1}x${j + 1}=${bits[i] * bits[j]}  →  ${fmt(contrib)}`;
     }
+    if (i === j) {
+      const val = ising.h[i];
+      return `h[${i + 1}] = ${fmt(val)}  ·  s${i + 1}=${spins[i] > 0 ? '+1' : '-1'}  →  ${fmt(val * spins[i])}`;
+    }
+    const val = ising.J[i][j];
+    return `J[${i + 1},${j + 1}] = ${fmt(val)}  ·  s${i + 1}s${j + 1}=${spins[i] * spins[j] > 0 ? '+1' : '-1'}  →  ${fmt(val * spins[i] * spins[j])}`;
   })();
+
+  const commitEdit = (i: number, j: number) => {
+    const parsed = parseFloat(draftValue);
+    if (!Number.isNaN(parsed) && onEditCell) {
+      onEditCell(i, j, parsed);
+    }
+    setEditingCell(null);
+  };
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between text-xs text-stone-500">
-        <span>
-          {mode === 'qubo' ? (
-            <>
-              Upper-triangular <MathBlock tex="Q_{ij}" /> matrix (diagonal = linear, off-diagonal = pairs)
-            </>
-          ) : (
-            <>
-              Ising fields <MathBlock tex="h_i" /> (diagonal) & couplings <MathBlock tex="J_{ij}" />
-            </>
-          )}
-        </span>
-        <span className="font-mono text-[11px] text-stone-500">
-          offset = {formatVal(mode === 'qubo' ? problem.offset : ising.offset)}
-        </span>
-      </div>
+      {/* Matrix wrapped in architectural square brackets */}
+      <div className="overflow-x-auto py-1">
+        <div className="inline-flex items-stretch gap-1.5">
+          {/* Left Matrix Bracket */}
+          <div className="w-2 border-l-[1.5px] border-t-[1.5px] border-b-[1.5px] border-stone-800 mt-6" />
 
-      {/* Matrix Grid */}
-      <div className="overflow-x-auto pb-1">
-        <div
-          className="inline-grid gap-1"
-          style={{
-            gridTemplateColumns: `auto repeat(${n}, minmax(44px, 1fr))`,
-          }}
-        >
-          {/* Column headers */}
-          <div />
-          {labels.map((lbl, j) => (
-            <div
-              key={`col-${j}`}
-              className="text-center text-[11px] font-mono text-stone-500 pb-1 truncate max-w-[60px]"
-              title={lbl}
-            >
-              {mode === 'qubo' ? `x${j + 1}=${bits[j]}` : `s${j + 1}=${spins[j] > 0 ? '↑' : '↓'}`}
-            </div>
-          ))}
-
-          {/* Rows */}
-          {Array.from({ length: n }).map((_, i) => (
-            <div key={`row-wrap-${i}`} className="contents">
+          <div
+            className="inline-grid gap-1"
+            style={{
+              gridTemplateColumns: `repeat(${n}, minmax(44px, 54px))`,
+            }}
+          >
+            {/* Column Headers */}
+            {labels.map((_, j) => (
               <div
-                className="flex items-center justify-end pr-2 text-[11px] font-mono text-stone-500 whitespace-nowrap"
-                title={labels[i]}
+                key={`c-${j}`}
+                className="text-center font-mono text-[11px] tabular-nums pb-1 text-stone-500"
               >
-                {labels[i].split(' ')[0]}
+                {mode === 'qubo' ? (
+                  <span>
+                    x<sub className="text-[9px]">{j + 1}</sub>={bits[j]}
+                  </span>
+                ) : (
+                  <span>
+                    s<sub className="text-[9px]">{j + 1}</sub>={spins[j] > 0 ? '+1' : '−1'}
+                  </span>
+                )}
               </div>
-              {Array.from({ length: n }).map((__, j) => {
+            ))}
+
+            {/* Matrix Entries */}
+            {Array.from({ length: n }).map((_, i) =>
+              Array.from({ length: n }).map((__, j) => {
                 if (j < i) {
-                  return (
-                    <div
-                      key={`empty-${i}-${j}`}
-                      className="h-10 rounded border border-dashed border-stone-200/50 bg-stone-50/40"
-                    />
-                  );
+                  return <div key={`blank-${i}-${j}`} className="h-9" />;
                 }
 
                 const val =
@@ -146,9 +148,37 @@ export function MatrixHeatmap({
                       ? bits[i] === 1
                       : bits[i] === 1 && bits[j] === 1
                     : Math.abs(val) > 1e-6;
-
                 const isHovered =
-                  hoveredPair && hoveredPair[0] === i && hoveredPair[1] === j;
+                  hoveredPair &&
+                  ((hoveredPair[0] === i && hoveredPair[1] === j) ||
+                    (hoveredPair[0] === i && hoveredPair[1] === i && i === j));
+
+                const isEditing =
+                  editable &&
+                  mode === 'qubo' &&
+                  editingCell?.[0] === i &&
+                  editingCell?.[1] === j;
+
+                const style = cellBgAndText(val, maxAbs);
+
+                if (isEditing) {
+                  return (
+                    <input
+                      key={`edit-${i}-${j}`}
+                      type="number"
+                      autoFocus
+                      step="0.5"
+                      value={draftValue}
+                      onChange={(e) => setDraftValue(e.target.value)}
+                      onBlur={() => commitEdit(i, j)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitEdit(i, j);
+                        if (e.key === 'Escape') setEditingCell(null);
+                      }}
+                      className="h-9 w-full rounded-sm border border-stone-900 bg-white text-center font-mono text-xs tabular-nums focus:outline-none"
+                    />
+                  );
+                }
 
                 return (
                   <button
@@ -156,43 +186,49 @@ export function MatrixHeatmap({
                     type="button"
                     onMouseEnter={() => onHoverPair([i, j])}
                     onMouseLeave={() => onHoverPair(null)}
-                    onClick={() => onCellClick?.(i, j)}
-                    className={`relative h-10 px-1.5 rounded border text-xs font-mono font-medium transition-all flex items-center justify-center ${getCellStyle(
-                      val,
-                      maxAbs
-                    )} ${isHovered ? 'ring-2 ring-stone-900 scale-105 z-10' : ''} ${
-                      mode === 'qubo' && isFiring && Math.abs(val) > 1e-6
-                        ? 'shadow-sm ring-1 ring-stone-800/40'
-                        : mode === 'qubo' && Math.abs(val) > 1e-6
-                        ? 'opacity-70'
-                        : ''
+                    onClick={() => {
+                      if (editable && mode === 'qubo') {
+                        setEditingCell([i, j]);
+                        setDraftValue(String(Math.round(val * 100) / 100));
+                      }
+                    }}
+                    style={style}
+                    className={`relative h-9 rounded-sm border text-xs font-mono tabular-nums font-medium transition-all flex items-center justify-center ${
+                      isHovered
+                        ? 'border-stone-900 ring-1 ring-stone-900 z-10'
+                        : isFiring && Math.abs(val) > 1e-6
+                        ? 'border-stone-700/60'
+                        : 'border-stone-200/80'
+                    } ${editable && mode === 'qubo' ? 'cursor-text' : 'cursor-default'} ${
+                      mode === 'qubo' && !isFiring && Math.abs(val) > 1e-6 ? 'opacity-60' : ''
                     }`}
                   >
-                    {Math.abs(val) < 1e-6 ? '0' : formatVal(val)}
+                    {fmt(val)}
                     {mode === 'qubo' && isFiring && Math.abs(val) > 1e-6 && (
-                      <span
-                        className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-stone-900"
-                        title="Active in current bitstring"
-                      />
+                      <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-current opacity-80" />
                     )}
                   </button>
                 );
-              })}
-            </div>
-          ))}
+              })
+            )}
+          </div>
+
+          {/* Right Matrix Bracket */}
+          <div className="w-2 border-r-[1.5px] border-t-[1.5px] border-b-[1.5px] border-stone-800 mt-6" />
         </div>
       </div>
 
-      {/* Live Hover / Active Explanation */}
-      <div className="min-h-[28px] rounded-md bg-stone-100/80 border border-stone-200 px-3 py-1.5 text-xs text-stone-700 font-mono flex items-center justify-between gap-2">
-        {hoveredInfo ? (
-          <span>{hoveredInfo}</span>
-        ) : (
-          <span className="text-stone-500 font-sans">
-            Hover any cell to inspect its role in the puzzle. Black dots mark terms currently active (
-            {mode === 'qubo' ? 'x = 1' : 'non-zero'}).
-          </span>
-        )}
+      {/* Minimal Single-Line Readout */}
+      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-stone-500 border-t border-stone-100 pt-2">
+        <span className="truncate text-stone-700">
+          {hoveredReadout ??
+            (editable && mode === 'qubo'
+              ? 'Click any cell to edit Qᵢⱼ directly.'
+              : 'Hover a cell to trace its variable contribution.')}
+        </span>
+        <span className="shrink-0">
+          offset {fmt(mode === 'qubo' ? problem.offset : ising.offset)}
+        </span>
       </div>
     </div>
   );

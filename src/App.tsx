@@ -1,13 +1,20 @@
 import { useMemo, useState, useCallback } from 'react';
-import { Atom, RotateCcw, Sparkles, Layers } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import {
   QuboProblem,
   computeEnergySpectrum,
   evaluateQubo,
   formatQuboPolynomial,
-  normalizeUpperTriangular,
 } from './engine/qubo';
-import { PRESETS, GraphNodePos, DomainKind } from './engine/presets';
+import {
+  PRESETS,
+  DEFAULT_PARTY_EDGES,
+  DEFAULT_SERVER_COSTS,
+  PartyEdge,
+  buildMaxCutQubo,
+  buildCardinalityQubo,
+} from './engine/presets';
+import { parseQuboFormula } from './engine/parser';
 import { MathBlock } from './components/MathBlock';
 import { GuidedTutorial, CHAPTERS, ChapterContent } from './components/GuidedTutorial';
 import { DomainCanvas } from './components/DomainCanvas';
@@ -15,53 +22,7 @@ import { MatrixHeatmap } from './components/MatrixHeatmap';
 import { EnergySpectrumChart } from './components/EnergySpectrumChart';
 import { SolverArena } from './components/SolverArena';
 
-const INITIAL_CUSTOM_PROBLEM: QuboProblem = {
-  id: 'custom-qubo',
-  title: 'Custom QUBO Graph',
-  n: 4,
-  labels: ['Var 1', 'Var 2', 'Var 3', 'Var 4'],
-  Q: normalizeUpperTriangular([
-    [-2, 4, 0, 0],
-    [0, -1, 4, -2],
-    [0, 0, -2, 4],
-    [0, 0, 0, -1],
-  ]),
-  offset: 0,
-};
-
-const INITIAL_CUSTOM_POSITIONS: GraphNodePos[] = [
-  { x: 110, y: 75 },
-  { x: 295, y: 75 },
-  { x: 295, y: 200 },
-  { x: 110, y: 200 },
-];
-
-const PATTERNS = [
-  {
-    name: 'Not Equal (Max-Cut / XOR)',
-    rule: 'x₁ ≠ x₂',
-    tex: '-(x_1 - x_2)^2 = -x_1 - x_2 + 2x_1 x_2',
-    note: 'Rewards opposite values (-1) and gives 0 when equal.',
-  },
-  {
-    name: 'Must Be Equal (Agreement)',
-    rule: 'x₁ = x₂',
-    tex: '(x_1 - x_2)^2 = x_1 + x_2 - 2x_1 x_2',
-    note: 'Equals 0 when x₁ = x₂, and +1 penalty when they differ.',
-  },
-  {
-    name: 'Pick Exactly One (One-Hot)',
-    rule: '∑ xᵢ = 1',
-    tex: 'P\\left(\\sum_i x_i - 1\\right)^2 = -P\\sum_i x_i + 2P\\sum_{i<j} x_i x_j + P',
-    note: 'Foundation of Graph Coloring, Scheduling, and TSP.',
-  },
-  {
-    name: 'At Most One (Conflict)',
-    rule: 'x₁ + x₂ ≤ 1',
-    tex: 'P\\, x_1 x_2',
-    note: 'Simplest constraint: zero unless both variables are 1 simultaneously.',
-  },
-];
+const DEFAULT_FORMULA = '2*x1 + 3*x2 + 5*x3 + 4*x4 + 4*(x1 + x2 + x3 + x4 - 2)^2';
 
 export function App() {
   const [activeChapterId, setActiveChapterId] = useState<string>(CHAPTERS[0].id);
@@ -69,11 +30,20 @@ export function App() {
 
   const [presetId, setPresetId] = useState<string>(PRESETS[0].id);
   const [bits, setBits] = useState<number[]>(PRESETS[0].defaultBits);
-  const [penalty, setPenalty] = useState<number>(3);
 
-  const [customProblem, setCustomProblem] = useState<QuboProblem>(INITIAL_CUSTOM_PROBLEM);
-  const [customPositions, setCustomPositions] = useState<GraphNodePos[]>(INITIAL_CUSTOM_POSITIONS);
-  const [customBits, setCustomBits] = useState<number[]>([0, 1, 0, 1]);
+  // Editable Lesson 1 (Max-Cut) & Lesson 2 (Servers)
+  const [partyEdges, setPartyEdges] = useState<PartyEdge[]>(DEFAULT_PARTY_EDGES);
+  const [serverCosts, setServerCosts] = useState<number[]>(DEFAULT_SERVER_COSTS);
+  const [targetK, setTargetK] = useState<number>(2);
+  const [penalty, setPenalty] = useState<number>(4);
+
+  // Formula Studio state
+  const [formulaText, setFormulaText] = useState<string>(DEFAULT_FORMULA);
+  const [formulaError, setFormulaError] = useState<string | null>(null);
+  const [customProblem, setCustomProblem] = useState<QuboProblem>(() => {
+    return parseQuboFormula(DEFAULT_FORMULA).problem!;
+  });
+  const [customBits, setCustomBits] = useState<number[]>([1, 1, 0, 0]);
 
   const [matrixMode, setMatrixMode] = useState<'qubo' | 'ising'>('qubo');
   const [viewAsIsing, setViewAsIsing] = useState(false);
@@ -87,11 +57,33 @@ export function App() {
 
   const problem: QuboProblem = useMemo(() => {
     if (isSandbox) return customProblem;
+    if (activePreset.domain === 'maxcut') {
+      return buildMaxCutQubo(
+        'party-maxcut',
+        'Separating Rivals (Max-Cut)',
+        ['Alice', 'Bob', 'Cleo', 'Devon', 'Eli'],
+        partyEdges
+      );
+    }
+    if (activePreset.domain === 'cardinality') {
+      return buildCardinalityQubo(
+        'server-cardinality',
+        'Minimum-Cost Server Allocation',
+        ['Server 1', 'Server 2', 'Server 3', 'Server 4'],
+        serverCosts,
+        targetK,
+        penalty
+      );
+    }
     return activePreset.buildProblem(penalty);
-  }, [isSandbox, customProblem, activePreset, penalty]);
+  }, [isSandbox, customProblem, activePreset, partyEdges, serverCosts, targetK, penalty]);
 
-  const domain: DomainKind = isSandbox ? 'custom' : activePreset.domain;
-  const activeBits = isSandbox ? customBits : bits;
+  const domain = isSandbox ? 'custom' : activePreset.domain;
+  const activeBits = useMemo(() => {
+    const raw = isSandbox ? customBits : bits;
+    if (raw.length === problem.n) return raw;
+    return Array.from({ length: problem.n }, (_, i) => raw[i] ?? 0);
+  }, [isSandbox, customBits, bits, problem.n]);
 
   const spectrum = useMemo(() => computeEnergySpectrum(problem), [problem]);
   const evaluation = useMemo(() => evaluateQubo(problem, activeBits), [problem, activeBits]);
@@ -110,12 +102,11 @@ export function App() {
 
   const handleToggleBit = useCallback(
     (index: number) => {
-      const target = isSandbox ? customBits : bits;
-      const next = [...target];
+      const next = [...activeBits];
       next[index] = next[index] ? 0 : 1;
       handleSetBits(next);
     },
-    [isSandbox, customBits, bits, handleSetBits]
+    [activeBits, handleSetBits]
   );
 
   const handleSelectChapter = (chapter: ChapterContent) => {
@@ -124,9 +115,6 @@ export function App() {
     const nextPreset = PRESETS.find((p) => p.id === chapter.presetId) ?? PRESETS[0];
     setPresetId(nextPreset.id);
     setBits(nextPreset.defaultBits);
-    if (nextPreset.defaultPenalty !== undefined) {
-      setPenalty(nextPreset.defaultPenalty);
-    }
     if (nextPreset.domain === 'ising') {
       setViewAsIsing(true);
       setMatrixMode('ising');
@@ -139,85 +127,61 @@ export function App() {
   const handleOpenSandbox = () => {
     setIsSandbox(true);
     setViewAsIsing(false);
+    setMatrixMode('qubo');
+  };
+
+  const handleEditMatrixCell = (i: number, j: number, value: number) => {
+    if (!isSandbox) return;
+    const nextQ = customProblem.Q.map((row) => [...row]);
+    nextQ[i][j] = value;
+    const nextProblem = { ...customProblem, Q: nextQ };
+    setCustomProblem(nextProblem);
+    setFormulaText(formatQuboPolynomial(nextProblem).replace(/_/g, ''));
+    setFormulaError(null);
   };
 
   const isGround =
     Math.abs(evaluation.energy - spectrum.minEnergy) < 1e-6 && evaluation.feasible;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#fcfbf8] text-[#1c1917]">
-      {/* Editorial Header */}
-      <header className="border-b border-stone-200/90 bg-white/80 backdrop-blur-sm sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-teal-800 text-white flex items-center justify-center">
-              <Atom className="w-4.5 h-4.5" />
-            </div>
-            <div>
-              <div className="text-sm font-semibold tracking-tight text-stone-900">
-                QUBO Studio
-              </div>
-              <div className="text-[11px] text-stone-500 hidden sm:block">
-                Visualizing Quantum Optimization, Ising Spins & QAOA
-              </div>
-            </div>
+    <div className="min-h-screen flex flex-col bg-[#f8f7f4] text-[#141413]">
+      {/* Minimal Header */}
+      <header className="border-b border-[#e4e2dc] bg-[#f8f7f4]/90 backdrop-blur-sm sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-4">
+          <div className="flex items-baseline gap-3">
+            <span className="font-editorial text-lg font-medium tracking-tight text-stone-900">
+              QUBO Studio
+            </span>
+            <span className="text-xs text-stone-400 hidden sm:inline">
+              Quantum Optimization &amp; Ising Modeling
+            </span>
           </div>
 
-          {/* Current state status pill */}
-          <div className="flex items-center gap-2.5 text-xs">
-            <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-stone-100 border border-stone-200 font-mono">
-              <span className="text-stone-500">x =</span>
-              <span className="font-bold text-stone-900">{evaluation.bitstring}</span>
-              <span className="text-stone-300">|</span>
-              <span className="text-stone-500">E =</span>
-              <span
-                className={`font-bold ${
-                  isGround ? 'text-teal-700' : 'text-amber-700'
-                }`}
-              >
-                {evaluation.energy}
-              </span>
-              {isGround && (
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-teal-700 text-white font-sans font-semibold">
-                  Ground State
-                </span>
-              )}
-            </div>
-
+          <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+            <span className="text-stone-600">
+              x = <strong className="text-stone-900">{evaluation.bitstring}</strong>
+            </span>
+            <span className="text-stone-300">/</span>
+            <span className={isGround ? 'text-[#0d6e6e] font-semibold' : 'text-stone-700'}>
+              E = {evaluation.energy}
+              {isGround ? ' (opt)' : ''}
+            </span>
             <button
               type="button"
               onClick={() => {
-                if (spectrum.feasibleGroundStates[0]) {
-                  handleSetBits(spectrum.feasibleGroundStates[0].bits);
-                } else if (spectrum.groundStates[0]) {
-                  handleSetBits(spectrum.groundStates[0].bits);
-                }
+                const target = spectrum.feasibleGroundStates[0] ?? spectrum.groundStates[0];
+                if (target) handleSetBits(target.bits);
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-teal-700/30 bg-teal-50 text-teal-900 font-medium hover:bg-teal-100 transition-colors"
-              title="Jump to an optimal ground state"
+              className="px-2.5 py-1 rounded border border-[#e4e2dc] bg-white text-stone-800 hover:border-stone-400 font-sans text-[11px] font-medium transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Show Optimum</span>
+              Jump to Optimum
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 flex flex-col gap-8">
-        {/* Hero Intro */}
-        <div className="max-w-3xl flex flex-col gap-2">
-          <h1 className="text-3xl sm:text-4xl font-semibold text-stone-900 tracking-tight leading-tight">
-            An Interactive Guide to QUBO &amp; Quantum Optimization
-          </h1>
-          <p className="text-base text-stone-600 leading-relaxed">
-            How do real-world puzzles—like seating rivals, routing trucks, or picking servers—run on quantum hardware? Explore the journey from{' '}
-            <strong className="font-medium text-stone-800">binary decisions</strong> to{' '}
-            <strong className="font-medium text-stone-800">Ising magnets</strong> and{' '}
-            <strong className="font-medium text-stone-800">QAOA interference</strong> using the synchronized four-lens workbench below.
-          </p>
-        </div>
-
-        {/* Guided Curriculum Bar + Lesson Essay */}
+      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 flex flex-col gap-7">
+        {/* Curriculum + Chapter Brief */}
         <GuidedTutorial
           activeChapterId={activeChapterId}
           onSelectChapter={handleSelectChapter}
@@ -225,43 +189,32 @@ export function App() {
           isSandbox={isSandbox}
         />
 
-        {/* SYNCHRONIZED 4-LENS WORKBENCH */}
+        {/* Primary Synchronized Workbench */}
         <section className="flex flex-col gap-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-teal-800" />
-              <h2 className="text-xl font-semibold text-stone-900">
-                The 4-Lens Workbench:{' '}
-                <span className="text-teal-800">{problem.title}</span>
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                handleSetBits(isSandbox ? [0, 1, 0, 1].slice(0, problem.n) : activePreset.defaultBits)
-              }
-              className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-800"
-            >
-              <RotateCcw className="w-3.5 h-3.5" /> Reset state
-            </button>
-          </div>
-
-          {/* Top Row: Lens 1 (Domain) & Lens 2 (Matrix) */}
+          {/* Row 1: Domain Model + Matrix */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Lens 1 */}
-            <div className="lg:col-span-6 rounded-xl border border-stone-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
-                <div>
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-stone-400">
-                    Lens 1 · Problem Domain
-                  </span>
-                  <h3 className="text-sm font-semibold text-stone-900">
-                    Interactive Decision Variables
-                  </h3>
-                </div>
-                <span className="font-mono text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-700">
-                  n = {problem.n} ({1 << problem.n} states)
-                </span>
+            <div className="lg:col-span-6 rounded-md border border-[#e4e2dc] bg-white p-4 sm:p-5 flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500">
+                  1 · Model &amp; Decisions
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSandbox) {
+                      setCustomBits(Array(problem.n).fill(0));
+                    } else {
+                      setPartyEdges(DEFAULT_PARTY_EDGES);
+                      setServerCosts(DEFAULT_SERVER_COSTS);
+                      setTargetK(2);
+                      setPenalty(4);
+                      setBits(activePreset.defaultBits);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-stone-400 hover:text-stone-800"
+                >
+                  <RotateCcw className="w-3 h-3" /> Reset
+                </button>
               </div>
 
               <DomainCanvas
@@ -277,52 +230,51 @@ export function App() {
                   setViewAsIsing((v) => !v);
                   setMatrixMode((m) => (m === 'qubo' ? 'ising' : 'qubo'));
                 }}
+                partyEdges={partyEdges}
+                onPartyEdgesChange={setPartyEdges}
+                serverCosts={serverCosts}
+                onServerCostsChange={setServerCosts}
+                targetK={targetK}
+                onTargetKChange={setTargetK}
                 penalty={penalty}
                 onPenaltyChange={setPenalty}
-                targetK={activePreset.targetK}
-                baseLinearWeights={activePreset.baseLinearWeights}
-                customPositions={customPositions}
-                onCustomChange={(nextProb, nextPos, nextB) => {
-                  setCustomProblem(nextProb);
-                  setCustomPositions(nextPos);
-                  setCustomBits(nextB);
+                formulaText={formulaText}
+                formulaError={formulaError}
+                onFormulaChange={(txt, parsed) => {
+                  setFormulaText(txt);
+                  if (parsed) {
+                    setFormulaError(null);
+                    setCustomProblem(parsed);
+                  } else {
+                    setFormulaError(parseQuboFormula(txt).error ?? 'Invalid formula');
+                  }
                 }}
               />
             </div>
 
-            {/* Lens 2 */}
-            <div className="lg:col-span-6 rounded-xl border border-stone-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2.5">
-                <div>
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-stone-400">
-                    Lens 2 · Mathematical Formulation
-                  </span>
-                  <h3 className="text-sm font-semibold text-stone-900">
-                    {matrixMode === 'qubo' ? 'QUBO Matrix Q' : 'Ising Hamiltonian (h, J)'}
-                  </h3>
-                </div>
-                <div className="inline-flex rounded-md border border-stone-200 bg-stone-50 p-0.5 text-xs">
+            <div className="lg:col-span-6 rounded-md border border-[#e4e2dc] bg-white p-4 sm:p-5 flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500">
+                  2 · {matrixMode === 'qubo' ? 'QUBO Matrix Q' : 'Ising Hamiltonian (h, J)'}
+                </h3>
+                <div className="inline-flex rounded border border-[#e4e2dc] bg-[#faf9f6] p-0.5 text-[11px] font-mono">
                   <button
                     type="button"
                     onClick={() => setMatrixMode('qubo')}
-                    className={`px-2.5 py-1 rounded font-medium ${
-                      matrixMode === 'qubo'
-                        ? 'bg-white text-stone-900 shadow-xs'
-                        : 'text-stone-500 hover:text-stone-800'
+                    className={`px-2 py-0.5 rounded-xs ${
+                      matrixMode === 'qubo' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500'
                     }`}
                   >
-                    QUBO (0/1)
+                    QUBO
                   </button>
                   <button
                     type="button"
                     onClick={() => setMatrixMode('ising')}
-                    className={`px-2.5 py-1 rounded font-medium ${
-                      matrixMode === 'ising'
-                        ? 'bg-white text-stone-900 shadow-xs'
-                        : 'text-stone-500 hover:text-stone-800'
+                    className={`px-2 py-0.5 rounded-xs ${
+                      matrixMode === 'ising' ? 'bg-white text-stone-900 shadow-2xs' : 'text-stone-500'
                     }`}
                   >
-                    Ising (±1)
+                    Ising
                   </button>
                 </div>
               </div>
@@ -333,46 +285,39 @@ export function App() {
                 mode={matrixMode}
                 hoveredPair={hoveredPair}
                 onHoverPair={setHoveredPair}
+                editable={isSandbox}
+                onEditCell={handleEditMatrixCell}
               />
 
-              {/* Live expanded equation */}
-              <div className="mt-auto rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 flex flex-col gap-1">
-                <span className="text-[11px] text-stone-500">Expanded Objective Function:</span>
+              <div className="mt-auto border-t border-stone-100 pt-2.5 flex flex-col gap-1.5">
                 <div className="overflow-x-auto text-xs text-stone-900">
                   <MathBlock tex={`E(x) = ${polyString}`} />
                 </div>
-                <div className="flex flex-wrap gap-3 text-[11px] font-mono text-stone-600 pt-1 border-t border-stone-200/70">
-                  <span>Linear: {evaluation.linearPart}</span>
-                  <span>Quadratic: {evaluation.quadraticPart}</span>
-                  <span>Offset: {evaluation.offset}</span>
-                  <span className="font-bold text-stone-900">Total E = {evaluation.energy}</span>
+                <div className="flex flex-wrap gap-3 text-[11px] font-mono tabular-nums text-stone-500">
+                  <span>linear {evaluation.linearPart}</span>
+                  <span>quadratic {evaluation.quadraticPart}</span>
+                  <span>offset {evaluation.offset}</span>
+                  <span className="text-stone-900 font-semibold">total {evaluation.energy}</span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Lens 3: Energy Landscape */}
-          <div className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2.5">
-              <div>
-                <span className="text-[11px] font-mono uppercase tracking-wider text-stone-400">
-                  Lens 3 · Complete State Space
-                </span>
-                <h3 className="text-sm font-semibold text-stone-900">
-                  Energy Landscape Across Bitstrings
-                </h3>
-              </div>
-              <div className="text-xs font-mono text-stone-600">
-                Min Energy: <strong className="text-teal-800">{spectrum.minEnergy}</strong> · Ground
-                States:{' '}
-                <strong className="text-teal-800">
+          {/* Row 2: Energy Spectrum */}
+          <div className="rounded-md border border-[#e4e2dc] bg-white p-4 sm:p-5 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-2">
+              <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500">
+                3 · Energy Spectrum
+              </h3>
+              <span className="text-xs font-mono tabular-nums text-stone-600">
+                ground:{' '}
+                <strong className="text-[#0d6e6e]">
                   {spectrum.groundStates
                     .slice(0, 3)
                     .map((g) => g.bitstring)
                     .join(', ')}
-                  {spectrum.groundStates.length > 3 ? '…' : ''}
                 </strong>
-              </div>
+              </span>
             </div>
 
             <EnergySpectrumChart
@@ -383,17 +328,11 @@ export function App() {
             />
           </div>
 
-          {/* Lens 4: Solver Arena */}
-          <div className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col gap-3">
-            <div className="border-b border-stone-100 pb-2.5">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-stone-400">
-                Lens 4 · Solving &amp; Quantum Algorithms
-              </span>
-              <h3 className="text-sm font-semibold text-stone-900">
-                Quantum QAOA, Annealing &amp; Code Export
-              </h3>
-            </div>
-
+          {/* Row 3: Quantum & Classical Solvers */}
+          <div className="rounded-md border border-[#e4e2dc] bg-white p-4 sm:p-5 flex flex-col gap-3">
+            <h3 className="text-xs font-mono uppercase tracking-wider text-stone-500">
+              4 · Solvers &amp; Quantum Simulation
+            </h3>
             <SolverArena
               problem={problem}
               spectrum={spectrum}
@@ -403,45 +342,7 @@ export function App() {
             />
           </div>
         </section>
-
-        {/* QUBO Modeling Patterns Cheat-Sheet */}
-        <section className="flex flex-col gap-4 pt-4 border-t border-stone-200">
-          <div>
-            <h2 className="text-xl font-semibold text-stone-900">
-              QUBO Modeling Cheat-Sheet
-            </h2>
-            <p className="text-sm text-stone-600">
-              Almost every complex optimization problem (routing, scheduling, portfolio selection) is built from these four elementary gadgets.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {PATTERNS.map((pat) => (
-              <div
-                key={pat.name}
-                className="rounded-xl border border-stone-200 bg-white p-4 flex flex-col gap-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-stone-900">{pat.name}</span>
-                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-stone-100 text-stone-700">
-                    {pat.rule}
-                  </span>
-                </div>
-                <div className="rounded-md bg-stone-50 border border-stone-200/80 px-3 py-2 overflow-x-auto text-xs">
-                  <MathBlock tex={pat.tex} />
-                </div>
-                <p className="text-xs text-stone-600">{pat.note}</p>
-              </div>
-            ))}
-          </div>
-        </section>
       </main>
-
-      <footer className="border-t border-stone-200 bg-white/60 py-6 mt-8">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
-          <span>QUBO Studio · Interactive client-side QUBO, Ising &amp; QAOA simulator</span>
-          <span>Zero backend required · Runs exact statevector quantum simulation in browser</span>
-        </div>
-      </footer>
     </div>
   );
 }

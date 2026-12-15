@@ -16,7 +16,6 @@ export function EnergySpectrumChart({
   const currentBitstring = bitsToString(currentBits);
   const { sortedEntries, minEnergy, maxEnergy } = spectrum;
 
-  // Show up to 32 lowest-energy states (plus ensure current state is visible)
   const maxShown = 32;
   let visible = sortedEntries.slice(0, maxShown);
   if (!visible.some((e) => e.bitstring === currentBitstring)) {
@@ -29,100 +28,182 @@ export function EnergySpectrumChart({
   const range = Math.max(1, maxEnergy - minEnergy);
   const hasInfeasible = sortedEntries.some((e) => !e.feasible);
 
+  const svgW = 680;
+  const svgH = 168;
+  const padL = 36;
+  const padR = 12;
+  const padT = qaoaProbs ? 28 : 16;
+  const padB = 28;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const stepX = plotW / Math.max(1, visible.length);
+
+  // Map energy -> y coordinate (minEnergy at bottom, maxEnergy at top)
+  const yOf = (e: number) => padT + plotH - ((e - minEnergy) / range) * plotH;
+
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
-        <span>
-          Showing {visible.length} of {sortedEntries.length} total bitstrings (sorted lowest → highest energy)
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
+        <span className="font-mono tabular-nums">
+          {visible.length}/{sortedEntries.length} states · min E = {minEnergy} · max E = {maxEnergy}
         </span>
-        <div className="flex items-center gap-3 text-[11px]">
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-sm bg-teal-600 inline-block" /> Optimal
+        <div className="flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#0d6e6e]" /> Optimal
           </span>
           {hasInfeasible && (
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-rose-300 inline-block" /> Violates constraint
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full border border-[#b91c1c] bg-white" /> Violates rule
             </span>
           )}
           {qaoaProbs && (
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" /> QAOA Prob
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-sm bg-[#2541b2]" /> QAOA P(z)
             </span>
           )}
         </div>
       </div>
 
-      {/* Interactive bar spectrum */}
-      <div className="relative rounded-lg border border-stone-200 bg-white p-3">
-        <div className="flex items-end gap-1 h-40 overflow-x-auto pb-6 pt-4">
-          {visible.map((entry) => {
+      <div className="rounded-md border border-[#e4e2dc] bg-white px-2 pt-2 pb-1">
+        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-44 select-none">
+          {/* Subtle horizontal reference lines */}
+          {[0, 0.5, 1].map((frac) => {
+            const y = padT + frac * plotH;
+            const val = Math.round((maxEnergy - frac * range) * 10) / 10;
+            return (
+              <g key={frac}>
+                <line
+                  x1={padL}
+                  y1={y}
+                  x2={svgW - padR}
+                  y2={y}
+                  stroke="#f0eee9"
+                  strokeWidth={1}
+                />
+                <text
+                  x={padL - 6}
+                  y={y + 3}
+                  textAnchor="end"
+                  className="text-[9px] font-mono fill-stone-400"
+                >
+                  {val}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Baseline */}
+          <line
+            x1={padL}
+            y1={padT + plotH}
+            x2={svgW - padR}
+            y2={padT + plotH}
+            stroke="#d6d3cd"
+            strokeWidth={1}
+          />
+
+          {/* Stem / lollipop points + optional QAOA probability bars */}
+          {visible.map((entry, idx) => {
+            const cx = padL + (idx + 0.5) * stepX;
+            const cy = yOf(entry.energy);
             const isSelected = entry.bitstring === currentBitstring;
-            // Bar height proportional to normalized energy above min (shifted so min still has visible bar)
-            const norm = (entry.energy - minEnergy) / range;
-            const barHeightPct = 18 + norm * 78;
             const prob = qaoaProbs ? qaoaProbs[entry.index] : 0;
 
-            let barColor = 'bg-stone-300 hover:bg-stone-400';
-            if (!entry.feasible) {
-              barColor = 'bg-rose-200 hover:bg-rose-300 border border-dashed border-rose-400';
-            } else if (entry.isGroundState) {
-              barColor = 'bg-teal-600 hover:bg-teal-700';
-            }
-            if (isSelected) {
-              barColor += ' ring-2 ring-stone-900 ring-offset-1';
-            }
+            const color = !entry.feasible
+              ? '#b91c1c'
+              : entry.isGroundState
+              ? '#0d6e6e'
+              : '#78716c';
+
+            const showLabel =
+              visible.length <= 16 || isSelected;
 
             return (
-              <button
+              <g
                 key={entry.bitstring}
-                type="button"
                 onClick={() => onSelectBits(entry.bits)}
-                title={`Bitstring ${entry.bitstring} | Energy: ${entry.energy}${
-                  hasInfeasible ? (entry.feasible ? ' (Valid)' : ' (Invalid)') : ''
-                }${qaoaProbs ? ` | QAOA Prob: ${(prob * 100).toFixed(1)}%` : ''}`}
-                className="group relative flex-1 min-w-[16px] h-full flex flex-col justify-end items-center focus:outline-none"
+                className="cursor-pointer group"
               >
-                {/* QAOA probability dot/bar indicator above */}
-                {qaoaProbs && prob > 0.005 && (
-                  <div
-                    className="absolute top-0 w-2 rounded-full bg-indigo-500/80 transition-all"
-                    style={{ height: `${Math.min(100, prob * 180)}%` }}
+                {/* Invisible wider hit target */}
+                <rect
+                  x={cx - stepX / 2}
+                  y={0}
+                  width={stepX}
+                  height={svgH}
+                  fill="transparent"
+                />
+
+                {/* QAOA probability bar hanging down from top */}
+                {qaoaProbs && prob > 0.002 && (
+                  <rect
+                    x={cx - Math.min(6, stepX * 0.28)}
+                    y={4}
+                    width={Math.min(12, stepX * 0.56)}
+                    height={Math.max(2, prob * 72)}
+                    rx={1.5}
+                    fill="#2541b2"
+                    opacity={isSelected ? 0.95 : 0.72}
                   />
                 )}
 
-                {/* Value on hover or selected */}
-                <span
-                  className={`text-[10px] font-mono mb-1 transition-opacity ${
-                    isSelected
-                      ? 'opacity-100 font-semibold text-stone-900'
-                      : 'opacity-0 group-hover:opacity-100 text-stone-600'
-                  }`}
-                >
-                  {entry.energy}
-                </span>
-
-                <div
-                  className={`w-full rounded-t transition-all ${barColor}`}
-                  style={{ height: `${barHeightPct}%` }}
+                {/* Vertical stem */}
+                <line
+                  x1={cx}
+                  y1={padT + plotH}
+                  x2={cx}
+                  y2={cy}
+                  stroke={isSelected ? '#141413' : color}
+                  strokeWidth={isSelected ? 2 : 1.25}
+                  strokeDasharray={!entry.feasible ? '2,2' : undefined}
+                  opacity={isSelected ? 1 : 0.65}
                 />
 
-                {/* Bitstring label */}
-                <span
-                  className={`absolute -bottom-5 text-[9px] font-mono tracking-tighter whitespace-nowrap ${
-                    isSelected ? 'text-stone-900 font-bold' : 'text-stone-400'
-                  }`}
-                >
-                  {visible.length <= 16 ? entry.bitstring : isSelected ? entry.bitstring : ''}
-                </span>
-              </button>
+                {/* Selected vertical highlight */}
+                {isSelected && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={7.5}
+                    fill="none"
+                    stroke="#141413"
+                    strokeWidth={1.25}
+                  />
+                )}
+
+                {/* Lollipop head */}
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={entry.isGroundState || isSelected ? 4.2 : 3.2}
+                  fill={!entry.feasible ? '#ffffff' : color}
+                  stroke={color}
+                  strokeWidth={1.6}
+                />
+
+                {/* Bitstring tick label */}
+                {showLabel && (
+                  <text
+                    x={cx}
+                    y={svgH - 8}
+                    textAnchor="middle"
+                    className={`text-[9px] font-mono ${
+                      isSelected ? 'fill-stone-900 font-bold' : 'fill-stone-400'
+                    }`}
+                  >
+                    {entry.bitstring}
+                  </text>
+                )}
+
+                <title>
+                  {`${entry.bitstring} · E=${entry.energy}${
+                    hasInfeasible ? (entry.feasible ? ' (valid)' : ' (invalid)') : ''
+                  }${qaoaProbs ? ` · P=${(prob * 100).toFixed(1)}%` : ''}`}
+                </title>
+              </g>
             );
           })}
-        </div>
+        </svg>
       </div>
-
-      <p className="text-[11px] text-stone-500">
-        Click any bar to inspect that bitstring in the puzzle and matrix above. Lower bars represent lower energy (better solutions).
-      </p>
     </div>
   );
 }
