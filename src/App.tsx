@@ -180,7 +180,12 @@ export function App() {
         </div>
       </header>
 
-      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-7 flex flex-col gap-7">
+      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
+        {/* One-line orientation */}
+        <p className="text-xs text-stone-500 max-w-2xl leading-relaxed">
+          <strong className="font-medium text-stone-800">What is a QUBO?</strong> It turns yes/no puzzles into an energy score where the <strong className="font-medium text-stone-800">lowest energy</strong> is the best answer—the exact format quantum annealers and QAOA solve.
+        </p>
+
         {/* Curriculum + Chapter Brief */}
         <GuidedTutorial
           activeChapterId={activeChapterId}

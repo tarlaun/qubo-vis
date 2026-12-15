@@ -386,7 +386,7 @@ export function DomainCanvas({
 
         {domain === 'maxcut' && (
           <span className="font-mono tabular-nums text-stone-700">
-            cut weight {cutScore} / {maxPossibleCut}
+            clash separated: {cutScore} / {maxPossibleCut}
           </span>
         )}
       </div>
@@ -463,7 +463,7 @@ export function DomainCanvas({
                   {viewAsIsing
                     ? `${jVal > 0 ? '+' : ''}${Math.round(jVal * 10) / 10}`
                     : domain === 'maxcut' && cutWeight !== undefined
-                    ? `w${cutWeight}`
+                    ? `${cutWeight}`
                     : `${qVal > 0 ? '+' : ''}${Math.round(qVal * 10) / 10}`}
                 </text>
               </g>
@@ -523,10 +523,10 @@ export function DomainCanvas({
 
       <div className="text-[11px] text-stone-500">
         {domain === 'maxcut'
-          ? 'Click any guest to switch tables (white = 0, dark = 1). Click an edge weight w to cycle rivalry strength.'
+          ? 'Click a guest to move between Table 0 (white) and Table 1 (black). Green = separated; red dashed = same table. Click any clash score to change it.'
           : domain === 'ising'
-          ? 'Click any spin to flip ↑ (+1) ↔ ↓ (−1). Dashed edges indicate frustrated (unsatisfied) couplings.'
-          : 'Click any node to evaluate bitstrings on your custom-formulated QUBO.'}
+          ? 'Click any magnet to flip Up (+1) ↔ Down (−1). Green = satisfied; red dashed = frustrated.'
+          : 'Click any node to test combinations on your custom QUBO.'}
       </div>
 
       {/* Step-by-step expansion to simplified QUBO (or Ising) on pages before Formula Studio */}

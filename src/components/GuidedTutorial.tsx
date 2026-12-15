@@ -25,22 +25,22 @@ export const CHAPTERS: ChapterContent[] = [
     presetId: 'party-maxcut',
     num: '01',
     label: 'Max-Cut',
-    title: 'Turning Pairwise Conflicts into Energy',
+    title: 'The Dinner Table Puzzle (Max-Cut)',
     problemStatement:
-      'Goal: Split 5 guests between Table 0 and Table 1 to maximize the total weight of separated rival pairs. Using binary idempotence xᵢ² = xᵢ, each rivalry edge (i, j) maps to −wᵢⱼ(xᵢ − xⱼ)² = −wᵢⱼxᵢ − wᵢⱼxⱼ + 2wᵢⱼxᵢxⱼ.',
+      'You are seating 5 guests at two dinner tables: Table 0 (white) and Table 1 (black). Guests connected by a line don’t get along—so you want them at opposite tables! Each line’s number (1 or 2) is how badly they clash. Separate as much tension as possible: green lines mean separated, red dashed lines mean stuck at the same table.',
     mathTex:
       'E(x) = -\\sum_{(i,j)\\in E} w_{ij}(x_i - x_j)^2 = \\sum_{(i,j)\\in E} w_{ij}(-x_i - x_j + 2x_i x_j)',
     mathNote:
-      'Each cut edge lowers E by wᵢⱼ. If both rivals sit at Table 1, the +2wᵢⱼ cross term cancels both −wᵢⱼ bonuses.',
+      'Because xᵢ ∈ {0, 1} satisfies xᵢ² = xᵢ, squaring (xᵢ − xⱼ)² turns "are they at different tables?" into simple linear and pairwise QUBO terms. Lower energy = more separated rivals.',
     quiz: {
-      question: 'Why is the off-diagonal entry Qᵢⱼ = +2wᵢⱼ positive for rivals?',
+      question: 'Why does sitting two rivals both at Table 1 (xᵢ = xⱼ = 1) add +2wᵢⱼ in the matrix?',
       options: [
-        'It cancels the −wᵢⱼ − wᵢⱼ linear reward when both rivals sit at Table 1.',
-        'Positive entries force both variables to equal 1.',
+        'It cancels the −wᵢⱼ − wᵢⱼ reward they got individually, leaving 0 total reward.',
+        'Positive entries force both guests to sit at Table 1.',
       ],
       correctIndex: 0,
       explanation:
-        'When xᵢ = xⱼ = 1, the sum is −wᵢⱼ − wᵢⱼ + 2wᵢⱼ = 0—zero reward because the edge was not cut.',
+        'Each guest gets −wᵢⱼ when x = 1. If both sit at Table 1, −wᵢⱼ − wᵢⱼ + 2wᵢⱼ = 0—zero reward because they weren’t separated.',
     },
   },
   {
@@ -48,22 +48,22 @@ export const CHAPTERS: ChapterContent[] = [
     presetId: 'server-cardinality',
     num: '02',
     label: 'Constraints',
-    title: 'Minimum-Cost Allocation with a Penalty Term',
+    title: 'Picking Servers on a Budget',
     problemStatement:
-      'Problem: Four servers cost $2, $3, $5, and $4/hr to operate, and you must keep exactly k = 2 servers online. Since QUBO has no if-statements, we add P(∑xᵢ − k)²—try lowering P to 1.0 or editing costs below to see how an under-penalized QUBO cheats.',
+      'Four cloud servers cost $2, $3, $5, and $4/hr to run, and your app requires keeping exactly 2 servers online (k = 2) at the lowest cost. QUBO formulas don’t have an "if count == 2" rule, so we charge a fine P whenever the count is wrong—drag P down to 1.0 below and watch the solver cheat by turning off servers to save money!',
     mathTex:
       'E(x) = \\sum_i c_i x_i + P\\!\\left(\\sum_i x_i - k\\right)^2 = \\sum_i \\bigl(c_i + P(1-2k)\\bigr)x_i + \\sum_{i<j} 2P\\,x_i x_j + Pk^2',
     mathNote:
-      'Squaring the rule converts a global count constraint into diagonal biases P(1−2k) and pairwise couplings 2P.',
+      'Squaring the rule (∑xᵢ − k)² creates a zero fine only when exactly k servers are on, and turns a counting rule into pairwise QUBO couplings.',
     quiz: {
-      question: 'With costs $2, $3, $5, $4 and k = 2, what happens at P = 1?',
+      question: 'With costs $2, $3, $5, $4 and k = 2, why does the solver cheat when P = 1?',
       options: [
-        'Running only 1 server (E = 2 + 1 = 3) or 0 servers (E = 4) beats the cheapest legal pair (E = 5).',
+        'Turning on just 1 server ($2 + $1 fine = 3) is cheaper than any legal 2-server pair ($2 + $3 = 5).',
         'The cheapest 2-server pair still uniquely wins.',
       ],
       correctIndex: 0,
       explanation:
-        'At P = 1, saving $3 by turning off a server outweighs the $1 penalty—so P must exceed the marginal cost gap.',
+        'At P = 1, saving $3 by dropping a server beats paying the $1 fine—so P must be larger than the cost gap.',
     },
   },
   {
@@ -71,22 +71,22 @@ export const CHAPTERS: ChapterContent[] = [
     presetId: 'frustrated-ising',
     num: '03',
     label: 'Ising Spins',
-    title: 'From Binary Bits to Quantum Magnets',
+    title: 'From 0/1 Switches to Tiny Magnets',
     problemStatement:
-      'Quantum annealers and QAOA circuits act on spin variables sᵢ ∈ {+1, −1} rather than {0, 1}. Substituting xᵢ = (1 − sᵢ)/2 preserves every single energy level identically while mapping Q into local fields hᵢ and couplings Jᵢⱼ.',
+      'Real quantum chips don’t store 0 and 1—their qubits behave like tiny magnets pointing Up (+1) or Down (−1). Here, 4 magnets are wired so connected pairs want to point in opposite directions (except s₃–s₄, which wants to match). Try flipping the triangle s₁–s₂–s₃: no matter what you pick, at least one bond stays unsatisfied!',
     mathTex:
       'x_i = \\frac{1 - s_i}{2} \\quad \\Longrightarrow \\quad H(s) = E_0 + \\sum_i h_i s_i + \\sum_{i<j} J_{ij} s_i s_j',
     mathNote:
-      'Notice the 3-spin triangle: when every bond prefers opposite spins (Jᵢⱼ > 0), at least one bond stays frustrated.',
+      'Swapping xᵢ = (1 − sᵢ)/2 keeps every state’s exact energy the same, turning QUBO weights into magnetic fields hᵢ and magnet-to-magnet couplings Jᵢⱼ.',
     quiz: {
-      question: 'Can 3 mutually anti-aligned spins (J > 0) satisfy all 3 edges at once?',
+      question: 'In a triangle of 3 magnets that all want opposite neighbors, can all 3 lines turn green?',
       options: [
-        'No — at least one edge must stay unsatisfied (geometric frustration).',
+        'No — at least one pair is always forced to match (called frustration).',
         'Yes — if all three point down.',
       ],
       correctIndex: 0,
       explanation:
-        'Correct: if s₁ = +1 and s₂ = −1, then s₃ cannot oppose both simultaneously.',
+        'If s₁ is Up and s₂ is Down, then s₃ cannot be opposite to both at once.',
     },
   },
   {
@@ -94,22 +94,22 @@ export const CHAPTERS: ChapterContent[] = [
     presetId: 'party-maxcut',
     num: '04',
     label: 'Quantum Solvers',
-    title: 'QAOA Phase Interference & Tunneling',
+    title: 'How Quantum Solvers Search the Map',
     problemStatement:
-      'In QAOA, the cost layer e^(−iγH) rotates each bitstring’s quantum phase proportional to its energy, and the mixer e^(−iβX) interferes neighboring states. Click the dark valley on the (γ, β) heatmap below to concentrate probability on the ground state.',
+      'Once our dinner-table puzzle is written as an energy map, how does a quantum computer find the best seating? QAOA works like tuning wave interference: click anywhere on the (γ, β) map below—or hit Snap to Best—and watch the blue probability bars pile onto the optimal seatings!',
     mathTex:
       '|\\psi(\\gamma, \\beta)\\rangle = \\left(\\prod_{k=1}^n e^{-i\\beta X_k}\\right) e^{-i\\gamma H_C} |+\\rangle^{\\otimes n}',
     mathNote:
-      'Without the mixer (β = 0), phase rotations alone leave all measurement probabilities uniform at 1/2ⁿ.',
+      'The cost step (γ) shifts each answer’s wave phase by its energy; the mixer step (β) blends neighboring answers so low-energy waves reinforce each other.',
     quiz: {
-      question: 'Why does Quantum Annealing outperform thermal hopping on tall, narrow barriers?',
+      question: 'Why does Quantum Annealing beat classical heat on tall, thin energy walls?',
       options: [
-        'Tunneling decays with barrier width, whereas thermal hopping decays exponentially with barrier height.',
-        'Quantum annealers ignore barrier width completely.',
+        'Quantum waves can tunnel straight through thin walls instead of climbing over the top.',
+        'Quantum computers ignore wall height and width completely.',
       ],
       correctIndex: 0,
       explanation:
-        'Exactly: thin high spikes trap thermal walkers, while quantum wavepackets tunnel through narrow barriers.',
+        'Classical walkers must climb over the peak (exponential in height), while quantum tunneling depends mainly on wall thickness.',
     },
   },
 ];
